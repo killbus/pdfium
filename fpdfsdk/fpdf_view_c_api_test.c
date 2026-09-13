@@ -20,6 +20,7 @@
 #include "public/fpdf_formfill.h"
 #include "public/fpdf_fwlevent.h"
 #include "public/fpdf_javascript.h"
+#include "public/fpdf_jpeg.h"
 #include "public/fpdf_ppo.h"
 #include "public/fpdf_progressive.h"
 #include "public/fpdf_save.h"
@@ -163,6 +164,12 @@ int CheckPDFiumCApi() {
     CHK(FPDF_GetMetaText);
     CHK(FPDF_GetPageAAction);
     CHK(FPDF_GetPageLabel);
+
+    // fpdf_jpeg.h
+    CHK(EPDF_JPEG_EncodeBGRA);
+    CHK(EPDF_JPEG_EncodeBitmap);
+    CHK(EPDF_JPEG_EncodeRGBA);
+    CHK(EPDF_JPEG_EncodeRGBAWithSubsampling);
 
     // fpdf_edit.h
     CHK(EPDFImageObj_CreateReusableRgbaImageXObjectProbe);

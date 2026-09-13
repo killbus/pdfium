@@ -117,6 +117,7 @@ pdfium_unittest_source_set("unittests") {
     "fpdf_catalog_unittest.cpp",
     "fpdf_doc_unittest.cpp",
     "fpdf_edit_unittest.cpp",
+    "fpdf_jpeg_unittest.cpp",
     "fpdf_view_unittest.cpp",
   ]
   deps = [

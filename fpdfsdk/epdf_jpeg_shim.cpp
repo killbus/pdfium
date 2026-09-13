@@ -86,6 +86,38 @@ static inline int ClampQuality(int q) {
   return q < 0 ? 0 : (q > 100 ? 100 : q);
 }
 
+bool SetChromaSubsampling(jpeg_compress_struct* cinfo,
+                          EPDF_JPEG_SUBSAMPLING subsampling) {
+  if (subsampling == EPDF_JPEG_SUBSAMPLING_DEFAULT)
+    return true;
+  if (cinfo->jpeg_color_space != JCS_YCbCr || cinfo->num_components != 3)
+    return false;
+
+  int y_horizontal = 1;
+  int y_vertical = 1;
+  switch (subsampling) {
+    case EPDF_JPEG_SUBSAMPLING_444:
+      break;
+    case EPDF_JPEG_SUBSAMPLING_422:
+      y_horizontal = 2;
+      break;
+    case EPDF_JPEG_SUBSAMPLING_420:
+      y_horizontal = 2;
+      y_vertical = 2;
+      break;
+    default:
+      return false;
+  }
+
+  cinfo->comp_info[0].h_samp_factor = y_horizontal;
+  cinfo->comp_info[0].v_samp_factor = y_vertical;
+  for (int component = 1; component < 3; ++component) {
+    cinfo->comp_info[component].h_samp_factor = 1;
+    cinfo->comp_info[component].v_samp_factor = 1;
+  }
+  return true;
+}
+
 // Common helper to compress an image buffer to JPEG.
 size_t EPDF_JPEG_EncodeCommon(const uint8_t* buffer,
                               int width,
@@ -94,6 +126,7 @@ size_t EPDF_JPEG_EncodeCommon(const uint8_t* buffer,
                               int quality,
                               int input_components,
                               J_COLOR_SPACE color_space,
+                              EPDF_JPEG_SUBSAMPLING subsampling,
                               uint8_t** out_ptr) {
   if (!buffer || !out_ptr || width <= 0 || height <= 0 || stride <= 0)
     return 0;
@@ -121,6 +154,10 @@ size_t EPDF_JPEG_EncodeCommon(const uint8_t* buffer,
   cinfo.in_color_space = color_space;
 
   jpeg_set_defaults(&cinfo);
+  if (!SetChromaSubsampling(&cinfo, subsampling)) {
+    jpeg_destroy_compress(&cinfo);
+    return 0;
+  }
   jpeg_set_quality(&cinfo, ClampQuality(quality), TRUE);
 
   jpeg_start_compress(&cinfo, TRUE);
@@ -151,7 +188,24 @@ extern "C" size_t EPDF_JPEG_EncodeRGBA(uint8_t* rgba,
                                        int stride,
                                        int quality,
                                        uint8_t** out_ptr) {
-  return EPDF_JPEG_EncodeCommon(rgba, width, height, stride, quality, 4, JCS_EXT_RGBX, out_ptr);
+  return EPDF_JPEG_EncodeCommon(
+      rgba, width, height, stride, quality, 4, JCS_EXT_RGBX,
+      EPDF_JPEG_SUBSAMPLING_DEFAULT, out_ptr);
+}
+
+extern "C" size_t EPDF_JPEG_EncodeRGBAWithSubsampling(
+    uint8_t* rgba,
+    int width,
+    int height,
+    int stride,
+    int quality,
+    EPDF_JPEG_SUBSAMPLING subsampling,
+    uint8_t** out_ptr) {
+  if (!out_ptr)
+    return 0;
+  *out_ptr = nullptr;
+  return EPDF_JPEG_EncodeCommon(rgba, width, height, stride, quality, 4,
+                                JCS_EXT_RGBX, subsampling, out_ptr);
 }
 
 extern "C" size_t EPDF_JPEG_EncodeBGRA(uint8_t* bgra,
@@ -160,7 +214,9 @@ extern "C" size_t EPDF_JPEG_EncodeBGRA(uint8_t* bgra,
                                        int stride,
                                        int quality,
                                        uint8_t** out_ptr) {
-  return EPDF_JPEG_EncodeCommon(bgra, width, height, stride, quality, 4, JCS_EXT_BGRX, out_ptr);
+  return EPDF_JPEG_EncodeCommon(
+      bgra, width, height, stride, quality, 4, JCS_EXT_BGRX,
+      EPDF_JPEG_SUBSAMPLING_DEFAULT, out_ptr);
 }
 
 extern "C" size_t EPDF_JPEG_EncodeBitmap(FPDF_BITMAP bitmap,
@@ -199,5 +255,7 @@ extern "C" size_t EPDF_JPEG_EncodeBitmap(FPDF_BITMAP bitmap,
     return 0;
   }
 
-  return EPDF_JPEG_EncodeCommon(buffer, width, height, stride, quality, input_components, color_space, out_ptr);
+  return EPDF_JPEG_EncodeCommon(
+      buffer, width, height, stride, quality, input_components, color_space,
+      EPDF_JPEG_SUBSAMPLING_DEFAULT, out_ptr);
 }
