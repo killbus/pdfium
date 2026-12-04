@@ -2,6 +2,8 @@
 set -euo pipefail
 
 readonly EXPECTED_TESTS=(
+  FPDFAnnotEmbedderTest.SignatureRegistrationCreatesFormWithoutReplacingIt
+  FPDFAnnotEmbedderTest.SignatureRegistrationPreservesExistingFieldsAndWidgets
   FPDFEditPageEmbedderTest.ReusableTextStampPreflightDoesNotAddObjects
   FPDFEditPageEmbedderTest.ReusableTextFormCanBeSharedAcrossPages
   FPDFEditPageEmbedderTest.ReusableTextFormsRetainSharedEmbeddedFontAfterClose
@@ -48,6 +50,7 @@ readonly CLIENT_ROOT=${PDFIUM_CLIENT_ROOT:-$(dirname "$SRC")}
 readonly OUT=${NATIVE_OUT:-$SRC/out/native-reusable-xobject-preflight}
 readonly GCLIENT_FILE=$CLIENT_ROOT/.gclient
 readonly TEST_SOURCES=(
+  "$SRC/fpdfsdk/fpdf_annot_embeddertest.cpp"
   "$SRC/fpdfsdk/fpdf_editpage_embeddertest.cpp"
   "$SRC/fpdfsdk/fpdf_ppo_embeddertest.cpp"
   "$SRC/fpdfsdk/fpdf_view_embeddertest.cpp"

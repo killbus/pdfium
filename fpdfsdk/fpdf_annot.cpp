@@ -3963,10 +3963,14 @@ EPDFDoc_RegisterSignatureWidget(FPDF_DOCUMENT doc, FPDF_ANNOTATION annot) {
   if (!pAnnotDict)
     return false;
 
-  // Initialize AcroForm dictionary if it doesn't exist.
-  // InitAcroFormDict handles the /AcroForm key in the Document Catalog.
-  RetainPtr<CPDF_Dictionary> pAcroForm =
-      CPDF_InteractiveForm::InitAcroFormDict(pDoc);
+  // InitAcroFormDict creates a new dictionary unconditionally. Preserve an
+  // existing form tree, including non-signature fields and earlier widgets.
+  RetainPtr<CPDF_Dictionary> pRoot = pDoc->GetMutableRoot();
+  if (!pRoot)
+    return false;
+  RetainPtr<CPDF_Dictionary> pAcroForm = pRoot->GetMutableDictFor("AcroForm");
+  if (!pAcroForm)
+    pAcroForm = CPDF_InteractiveForm::InitAcroFormDict(pDoc);
   if (!pAcroForm)
     return false;
 

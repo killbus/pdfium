@@ -16,6 +16,9 @@
 #include "core/fpdfapi/page/cpdf_annotcontext.h"
 #include "core/fpdfapi/parser/cpdf_array.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
+#include "core/fpdfapi/parser/cpdf_document.h"
+#include "core/fpdfapi/parser/cpdf_reference.h"
+#include "core/fpdfapi/parser/cpdf_string.h"
 #include "core/fxcrt/compiler_specific.h"
 #include "core/fxcrt/containers/contains.h"
 #include "core/fxcrt/fx_memcpy_wrappers.h"
@@ -27,6 +30,7 @@
 #include "public/fpdf_attachment.h"
 #include "public/fpdf_edit.h"
 #include "public/fpdf_formfill.h"
+#include "public/fpdf_signature.h"
 #include "public/fpdfview.h"
 #include "testing/embedder_test.h"
 #include "testing/embedder_test_constants.h"
@@ -4028,4 +4032,92 @@ TEST_F(FPDFAnnotEmbedderTest, SetFormFieldFlags) {
   }
 
   UnloadPage(page);
+}
+
+// Each placement is a root signature field sharing one signature value. The
+// registration API must append to the existing form tree, never recreate it.
+TEST_F(FPDFAnnotEmbedderTest, SignatureRegistrationCreatesFormWithoutReplacingIt) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(document());
+  ASSERT_TRUE(doc);
+  ASSERT_FALSE(doc->GetRoot()->GetDictFor("AcroForm"));
+  ScopedFPDFAnnotation value(EPDFDoc_CreateIndirectDict(document()));
+  ASSERT_TRUE(value);
+  ScopedFPDFAnnotation first(EPDFPage_CreateAnnot(page.get(), FPDF_ANNOT_WIDGET));
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(EPDFAnnot_SetNameValue(first.get(), "FT", "Sig"));
+  ASSERT_TRUE(EPDFAnnot_SetLinkedAnnot(first.get(), "V", value.get()));
+  ASSERT_TRUE(EPDFDoc_RegisterSignatureWidget(document(), first.get()));
+  RetainPtr<CPDF_Dictionary> form =
+      doc->GetMutableRoot()->GetMutableDictFor("AcroForm");
+  ASSERT_TRUE(form);
+  EXPECT_EQ(1, FPDF_GetSignatureCount(document()));
+
+  ScopedFPDFAnnotation second(EPDFPage_CreateAnnot(page.get(), FPDF_ANNOT_WIDGET));
+  ASSERT_TRUE(second);
+  ASSERT_TRUE(EPDFAnnot_SetNameValue(second.get(), "FT", "Sig"));
+  ASSERT_TRUE(EPDFAnnot_SetLinkedAnnot(second.get(), "V", value.get()));
+  ASSERT_TRUE(EPDFDoc_RegisterSignatureWidget(document(), second.get()));
+  // Re-registering the same root remains idempotent.
+  ASSERT_TRUE(EPDFDoc_RegisterSignatureWidget(document(), second.get()));
+  EXPECT_EQ(form, doc->GetMutableRoot()->GetMutableDictFor("AcroForm"));
+  ASSERT_TRUE(form->GetArrayFor("Fields"));
+  EXPECT_EQ(2u, form->GetArrayFor("Fields")->size());
+  EXPECT_EQ(2, FPDF_GetSignatureCount(document()));
+  EXPECT_EQ(3, form->GetIntegerFor("SigFlags"));
+  ASSERT_TRUE(FPDF_SaveAsCopy(document(), this, 0));
+  ASSERT_TRUE(OpenSavedDocument());
+  EXPECT_EQ(2, FPDF_GetSignatureCount(saved_document()));
+  CloseSavedDocument();
+}
+
+TEST_F(FPDFAnnotEmbedderTest,
+       SignatureRegistrationPreservesExistingFieldsAndWidgets) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  ScopedPage page = LoadScopedPage(0);
+  ASSERT_TRUE(page);
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(document());
+  ASSERT_TRUE(doc);
+  RetainPtr<CPDF_Dictionary> form = doc->NewIndirect<CPDF_Dictionary>();
+  doc->GetMutableRoot()->SetNewFor<CPDF_Reference>("AcroForm", doc, form->GetObjNum());
+  form->SetNewFor<CPDF_String>("DA", "/ExistingFont 12 Tf");
+  RetainPtr<CPDF_Array> fields = form->GetOrCreateArrayFor("Fields");
+  ScopedFPDFAnnotation text(EPDFPage_CreateAnnot(page.get(), FPDF_ANNOT_WIDGET));
+  ASSERT_TRUE(text);
+  ASSERT_TRUE(EPDFAnnot_SetNameValue(text.get(), "FT", "Tx"));
+  RetainPtr<CPDF_Dictionary> text_dict =
+      CPDFAnnotContextFromFPDFAnnotation(text.get())->GetMutableAnnotDict();
+  text_dict->SetNewFor<CPDF_String>("T", "Applicant");
+  text_dict->SetNewFor<CPDF_String>("V", "Preserve this form value");
+  fields->AppendNew<CPDF_Reference>(doc, text_dict->GetObjNum());
+  ScopedFPDFAnnotation value(EPDFDoc_CreateIndirectDict(document()));
+  ASSERT_TRUE(value);
+  for (int i = 0; i < 2; ++i) {
+    ScopedFPDFAnnotation widget(EPDFPage_CreateAnnot(page.get(), FPDF_ANNOT_WIDGET));
+    ASSERT_TRUE(widget);
+    ASSERT_TRUE(EPDFAnnot_SetNameValue(widget.get(), "FT", "Sig"));
+    ASSERT_TRUE(EPDFAnnot_SetLinkedAnnot(widget.get(), "V", value.get()));
+    ASSERT_TRUE(EPDFDoc_RegisterSignatureWidget(document(), widget.get()));
+  }
+  EXPECT_EQ(form, doc->GetMutableRoot()->GetMutableDictFor("AcroForm"));
+  EXPECT_EQ(3u, fields->size());
+  EXPECT_EQ(text_dict, fields->GetMutableDictAt(0));
+  EXPECT_EQ("/ExistingFont 12 Tf", form->GetByteStringFor("DA"));
+  EXPECT_EQ(2, FPDF_GetSignatureCount(document()));
+  ASSERT_TRUE(FPDF_SaveAsCopy(document(), this, 0));
+  ASSERT_TRUE(OpenSavedDocument());
+  auto saved_form = CPDFDocumentFromFPDFDocument(saved_document())
+                        ->GetMutableRoot()
+                        ->GetMutableDictFor("AcroForm");
+  ASSERT_TRUE(saved_form);
+  auto saved_fields = saved_form->GetArrayFor("Fields");
+  ASSERT_TRUE(saved_fields);
+  EXPECT_EQ(3u, saved_fields->size());
+  EXPECT_EQ("Preserve this form value",
+            saved_fields->GetDictAt(0)->GetByteStringFor("V"));
+  EXPECT_EQ("/ExistingFont 12 Tf", saved_form->GetByteStringFor("DA"));
+  EXPECT_EQ(2, FPDF_GetSignatureCount(saved_document()));
+  CloseSavedDocument();
 }
